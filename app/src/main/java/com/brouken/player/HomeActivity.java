@@ -95,6 +95,7 @@ public class HomeActivity extends Activity {
     private LinearLayout chipsRow;
     private LinearLayout bottomRow;
     private EditText search;
+    private android.widget.Button selectButton;
     private VideoAdapter adapter;
 
     private int dp(int v) {
@@ -133,8 +134,10 @@ public class HomeActivity extends Activity {
         favorites = new HashSet<>(getSharedPreferences("home", MODE_PRIVATE)
                 .getStringSet("favorites", new HashSet<>()));
         buildUi();
+        // Sem popup de permissao automatico: so carrega se ja tiver acesso,
+        // senao mostra o botao de selecionar midias.
         if (hasPermission()) loadVideos();
-        else { showPermissionMessage(); requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION); }
+        else showSelectMessage();
     }
 
     @Override protected void onResume() {
@@ -159,29 +162,48 @@ public class HomeActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERMISSION) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadVideos();
-            else showPermissionMessage();
+            else showSelectMessage();
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            Intent intent = new Intent(this, PlayerActivity.class);
-            intent.setAction(Intent.ACTION_VIEW);
-            intent.setDataAndType(data.getData(), "video/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(intent);
+        if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++)
+                    uris.add(data.getClipData().getItemAt(i).getUri());
+            } else if (data.getData() != null) uris.add(data.getData());
+            if (uris.size() == 1) {
+                Intent intent = new Intent(this, PlayerActivity.class);
+                intent.setAction(Intent.ACTION_VIEW);
+                intent.setDataAndType(uris.get(0), "video/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(intent);
+            } else if (!uris.isEmpty()) {
+                loadSelected(uris);
+            }
         }
     }
 
-    private void showPermissionMessage() {
+    private void showSelectMessage() {
         emptyView.setVisibility(View.VISIBLE);
-        emptyView.setText("O Just Player precisa de permissão para ver os vídeos do celular.\n\n"
-                + "Sem ela a Home fica vazia. Toque aqui para permitir.");
-        emptyView.setOnClickListener(v -> requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION));
-        summaryTitle.setText("Sem permissão de vídeos");
-        summarySub.setText("");
+        emptyView.setText("Nenhum vídeo por aqui ainda.\n\nToque no botão abaixo para selecionar as mídias do celular.");
+        emptyView.setOnClickListener(null);
+        if (selectButton != null) selectButton.setVisibility(View.VISIBLE);
+        summaryTitle.setText("0 vídeos");
+        summarySub.setText(freeSpaceText());
+    }
+
+    private void pickVideos() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.setType("video/*");
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(pick, REQ_PICK);
     }
 
     private void buildUi() {
@@ -301,6 +323,22 @@ public class HomeActivity extends Activity {
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
         emptyView.setVisibility(View.GONE);
         frame.addView(emptyView);
+        selectButton = new android.widget.Button(this);
+        selectButton.setText("Selecionar mídias");
+        selectButton.setAllCaps(false);
+        selectButton.setTextSize(14);
+        selectButton.setTextColor(ON_GREEN);
+        selectButton.setTypeface(Typeface.DEFAULT_BOLD);
+        selectButton.setBackground(rounded(GREEN, 18));
+        selectButton.setPadding(dp(20), dp(10), dp(20), dp(10));
+        FrameLayout.LayoutParams selLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        selLp.gravity = Gravity.CENTER;
+        selLp.topMargin = dp(110);
+        selectButton.setLayoutParams(selLp);
+        selectButton.setVisibility(View.GONE);
+        selectButton.setOnClickListener(v -> pickVideos());
+        frame.addView(selectButton);
 
         // Botao flutuante verde (vetor de video) abre o seletor de arquivo
         ImageView fab = icon(R.drawable.ic_home_videocam, 26, ON_GREEN);
@@ -310,12 +348,7 @@ public class HomeActivity extends Activity {
         fabLp.gravity = Gravity.BOTTOM | Gravity.END;
         fabLp.bottomMargin = dp(70);
         fab.setLayoutParams(fabLp);
-        fab.setOnClickListener(v -> {
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.setType("video/*");
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(pick, REQ_PICK);
-        });
+        fab.setOnClickListener(v -> pickVideos());
         frame.addView(fab);
         root.addView(frame);
 
@@ -452,6 +485,46 @@ public class HomeActivity extends Activity {
         }).show();
     }
 
+    private void loadSelected(List<Uri> uris) {
+        executor.execute(() -> {
+            List<VideoItem> result = new ArrayList<>();
+            for (Uri uri : uris) {
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
+                VideoItem item = new VideoItem();
+                item.id = uri.hashCode();
+                item.uri = uri;
+                item.name = "Vídeo";
+                item.bucket = "Selecionados";
+                item.dateAdded = System.currentTimeMillis() / 1000;
+                try (Cursor c = getContentResolver().query(uri,
+                        new String[]{android.provider.OpenableColumns.DISPLAY_NAME,
+                                android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        String n = c.getString(0);
+                        if (n != null) item.name = n;
+                        item.sizeBytes = c.getLong(1);
+                    }
+                } catch (Exception ignored) {}
+                try {
+                    android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+                    r.setDataSource(this, uri);
+                    String d = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    if (d != null) item.durationMs = Long.parseLong(d);
+                    r.release();
+                } catch (Exception ignored) {}
+                result.add(item);
+            }
+            mainHandler.post(() -> {
+                all.clear(); all.addAll(result);
+                if (selectButton != null) selectButton.setVisibility(View.GONE);
+                applyFilter();
+            });
+        });
+    }
+
     private void loadVideos() {
         executor.execute(() -> {
             List<VideoItem> result = queryVideos();
@@ -506,7 +579,7 @@ public class HomeActivity extends Activity {
                 result.add(item);
             }
         } catch (SecurityException e) {
-            mainHandler.post(this::showPermissionMessage);
+            mainHandler.post(this::showSelectMessage);
         }
         return result;
     }
@@ -538,11 +611,15 @@ public class HomeActivity extends Activity {
         if (hasPermission()) {
             emptyView.setOnClickListener(null);
             if (shown.isEmpty()) {
+                if (selectButton != null) selectButton.setVisibility(View.VISIBLE);
                 emptyView.setVisibility(View.VISIBLE);
                 emptyView.setText(tab == Tab.FAVORITOS
                         ? "Nenhum favorito ainda.\nSegure um vídeo para favoritar."
                         : "Nenhum vídeo aqui.");
-            } else emptyView.setVisibility(View.GONE);
+            } else {
+                emptyView.setVisibility(View.GONE);
+                if (selectButton != null) selectButton.setVisibility(View.GONE);
+            }
             summaryTitle.setText(shown.size() + (shown.size() == 1 ? " vídeo" : " vídeos"));
             summarySub.setText(freeSpaceText());
         }
