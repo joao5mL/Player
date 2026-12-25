@@ -17,10 +17,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.StatFs;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -89,8 +87,6 @@ public class HomeActivity extends Activity {
 
     private GridView grid;
     private TextView emptyView;
-    private TextView summaryTitle;
-    private TextView summarySub;
     private TextView sectionTitle;
     private LinearLayout chipsRow;
     private LinearLayout bottomRow;
@@ -134,15 +130,16 @@ public class HomeActivity extends Activity {
         favorites = new HashSet<>(getSharedPreferences("home", MODE_PRIVATE)
                 .getStringSet("favorites", new HashSet<>()));
         buildUi();
-        // Sem popup de permissao automatico: so carrega se ja tiver acesso,
-        // senao mostra o botao de selecionar midias.
-        if (hasPermission()) loadVideos();
-        else showSelectMessage();
+        // Sem popup de permissao automatico: carrega os selecionados guardados
+        // e, se ja tiver acesso, os videos do aparelho.
+        loadAll();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (hasPermission() && !all.isEmpty()) loadVideos();
+        // Ao voltar (ex.: das Configuracoes) recarrega: os selecionados
+        // guardados continuam na grade, nunca somem.
+        loadAll();
     }
 
     @Override protected void onDestroy() { executor.shutdownNow(); super.onDestroy(); }
@@ -161,7 +158,7 @@ public class HomeActivity extends Activity {
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERMISSION) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadVideos();
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadAll();
             else showSelectMessage();
         }
     }
@@ -175,25 +172,56 @@ public class HomeActivity extends Activity {
                 for (int i = 0; i < data.getClipData().getItemCount(); i++)
                     uris.add(data.getClipData().getItemAt(i).getUri());
             } else if (data.getData() != null) uris.add(data.getData());
-            if (uris.size() == 1) {
-                Intent intent = new Intent(this, PlayerActivity.class);
-                intent.setAction(Intent.ACTION_VIEW);
-                intent.setDataAndType(uris.get(0), "video/*");
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(intent);
-            } else if (!uris.isEmpty()) {
-                loadSelected(uris);
+            if (!uris.isEmpty()) {
+                saveSelected(uris);
+                loadAll();
+                if (uris.size() == 1) {
+                    Intent intent = new Intent(this, PlayerActivity.class);
+                    intent.setAction(Intent.ACTION_VIEW);
+                    intent.setDataAndType(uris.get(0), "video/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(intent);
+                }
             }
         }
     }
 
     private void showSelectMessage() {
+        if (!all.isEmpty()) { applyFilter(); return; }
         emptyView.setVisibility(View.VISIBLE);
         emptyView.setText("Nenhum vídeo por aqui ainda.\n\nToque no botão abaixo para selecionar as mídias do celular.");
         emptyView.setOnClickListener(null);
         if (selectButton != null) selectButton.setVisibility(View.VISIBLE);
-        summaryTitle.setText("0 vídeos");
-        summarySub.setText(freeSpaceText());
+    }
+
+    // Selecionados guardados pra sempre: permissao persistente + lista salva.
+    private void saveSelected(List<Uri> uris) {
+        List<String> saved = savedSelectedUris();
+        for (Uri uri : uris) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            if (!saved.contains(uri.toString())) saved.add(uri.toString());
+        }
+        try {
+            org.json.JSONArray array = new org.json.JSONArray();
+            for (String u : saved) array.put(u);
+            getSharedPreferences("home", MODE_PRIVATE).edit()
+                    .putString("selected_uris", array.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private List<String> savedSelectedUris() {
+        List<String> result = new ArrayList<>();
+        String json = getSharedPreferences("home", MODE_PRIVATE)
+                .getString("selected_uris", null);
+        if (json == null) return result;
+        try {
+            org.json.JSONArray array = new org.json.JSONArray(json);
+            for (int i = 0; i < array.length(); i++) result.add(array.getString(i));
+        } catch (Exception ignored) {}
+        return result;
     }
 
     private void pickVideos() {
@@ -346,40 +374,11 @@ public class HomeActivity extends Activity {
         fab.setPadding(dp(13), dp(13), dp(13), dp(13));
         FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(52), dp(52));
         fabLp.gravity = Gravity.BOTTOM | Gravity.END;
-        fabLp.bottomMargin = dp(70);
+        fabLp.bottomMargin = dp(16);
         fab.setLayoutParams(fabLp);
         fab.setOnClickListener(v -> pickVideos());
         frame.addView(fab);
         root.addView(frame);
-
-        // Barrinha de resumo
-        LinearLayout summary = new LinearLayout(this);
-        summary.setOrientation(LinearLayout.HORIZONTAL);
-        summary.setGravity(Gravity.CENTER_VERTICAL);
-        summary.setBackground(rounded(SURFACE, 16));
-        summary.setPadding(dp(14), dp(8), dp(10), dp(8));
-        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
-        sumLp.topMargin = dp(8); sumLp.bottomMargin = dp(8);
-        summary.setLayoutParams(sumLp);
-        summary.addView(icon(R.drawable.ic_home_folder, 24, GREEN));
-        LinearLayout summaryTexts = new LinearLayout(this);
-        summaryTexts.setOrientation(LinearLayout.VERTICAL);
-        summaryTexts.setPadding(dp(12), 0, 0, 0);
-        summaryTexts.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        summaryTitle = label("", 13, Color.WHITE, true);
-        summarySub = label("", 11, MUTED, false);
-        summaryTexts.addView(summaryTitle);
-        summaryTexts.addView(summarySub);
-        summary.addView(summaryTexts);
-        ImageView expand = icon(R.drawable.ic_home_expand, 20, Color.WHITE);
-        expand.setBackground(rounded(CHIP, 14));
-        expand.setPadding(dp(8), dp(8), dp(8), dp(8));
-        expand.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
-        expand.setOnClickListener(v -> grid.smoothScrollToPosition(0));
-        summary.addView(expand);
-        root.addView(summary);
 
         // Navegacao inferior com icones, sem Em alta
         bottomRow = new LinearLayout(this);
@@ -453,9 +452,18 @@ public class HomeActivity extends Activity {
         item.setGravity(Gravity.CENTER);
         item.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        item.addView(icon(iconRes, 22, selected ? GREEN : MUTED));
+        ImageView iv = icon(iconRes, 22, selected ? GREEN : MUTED);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        iconLp.gravity = Gravity.CENTER_HORIZONTAL;
+        iv.setLayoutParams(iconLp);
+        item.addView(iv);
         TextView t = label(text, 11, selected ? GREEN : MUTED, selected);
         t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textLp.gravity = Gravity.CENTER_HORIZONTAL;
+        t.setLayoutParams(textLp);
         item.addView(t);
         item.setOnClickListener(click);
         return item;
@@ -485,8 +493,9 @@ public class HomeActivity extends Activity {
         }).show();
     }
 
-    private void loadSelected(List<Uri> uris) {
-        executor.execute(() -> {
+    private List<VideoItem> selectedItems() {
+            List<Uri> uris = new ArrayList<>();
+            for (String u : savedSelectedUris()) uris.add(Uri.parse(u));
             List<VideoItem> result = new ArrayList<>();
             for (Uri uri : uris) {
                 try {
@@ -517,17 +526,22 @@ public class HomeActivity extends Activity {
                 } catch (Exception ignored) {}
                 result.add(item);
             }
-            mainHandler.post(() -> {
-                all.clear(); all.addAll(result);
-                if (selectButton != null) selectButton.setVisibility(View.GONE);
-                applyFilter();
-            });
-        });
+            return result;
     }
 
-    private void loadVideos() {
+    private void loadAll() {
         executor.execute(() -> {
-            List<VideoItem> result = queryVideos();
+            List<VideoItem> result = selectedItems();
+            if (hasPermission()) {
+                for (VideoItem item : queryVideos()) {
+                    boolean duplicate = false;
+                    for (VideoItem kept : result) {
+                        if (kept.name.equals(item.name) && kept.sizeBytes == item.sizeBytes
+                                && item.sizeBytes > 0) { duplicate = true; break; }
+                    }
+                    if (!duplicate) result.add(item);
+                }
+            }
             mainHandler.post(() -> { all.clear(); all.addAll(result); applyFilter(); });
         });
     }
@@ -608,29 +622,24 @@ public class HomeActivity extends Activity {
                 : tab == Tab.FAVORITOS ? "Favoritos"
                 : tab == Tab.PASTAS ? "Pastas" : "Recentes");
         adapter.notifyDataSetChanged();
-        if (hasPermission()) {
+        // Texto de vazio so quando realmente nao tem video, nunca sobre a grade.
+        if (shown.isEmpty()) {
             emptyView.setOnClickListener(null);
-            if (shown.isEmpty()) {
-                if (selectButton != null) selectButton.setVisibility(View.VISIBLE);
-                emptyView.setVisibility(View.VISIBLE);
-                emptyView.setText(tab == Tab.FAVORITOS
-                        ? "Nenhum favorito ainda.\nSegure um vídeo para favoritar."
-                        : "Nenhum vídeo aqui.");
-            } else {
-                emptyView.setVisibility(View.GONE);
-                if (selectButton != null) selectButton.setVisibility(View.GONE);
-            }
-            summaryTitle.setText(shown.size() + (shown.size() == 1 ? " vídeo" : " vídeos"));
-            summarySub.setText(freeSpaceText());
-        }
-    }
+            emptyView.setVisibility(View.VISIBLE);
+            emptyView.setText(all.isEmpty()
+                    ? "Nenhum vídeo por aqui ainda.
 
-    private String freeSpaceText() {
-        try {
-            long free = new StatFs(Environment.getExternalStorageDirectory().getPath())
-                    .getAvailableBytes();
-            return formatSize(free) + " livres";
-        } catch (Exception e) { return ""; }
+Toque no botão abaixo para selecionar as mídias do celular."
+                    : tab == Tab.FAVORITOS
+                    ? "Nenhum favorito ainda.
+Segure um vídeo para favoritar."
+                    : "Nenhum vídeo aqui.");
+            if (selectButton != null)
+                selectButton.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
+        } else {
+            emptyView.setVisibility(View.GONE);
+            if (selectButton != null) selectButton.setVisibility(View.GONE);
+        }
     }
 
     private String formatSize(long bytes) {
