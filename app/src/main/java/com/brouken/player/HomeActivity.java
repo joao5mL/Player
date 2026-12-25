@@ -627,12 +627,9 @@ public class HomeActivity extends Activity {
             emptyView.setOnClickListener(null);
             emptyView.setVisibility(View.VISIBLE);
             emptyView.setText(all.isEmpty()
-                    ? "Nenhum vídeo por aqui ainda.
-
-Toque no botão abaixo para selecionar as mídias do celular."
+                    ? "Nenhum vídeo por aqui ainda.\n\nToque no botão abaixo para selecionar as mídias do celular."
                     : tab == Tab.FAVORITOS
-                    ? "Nenhum favorito ainda.
-Segure um vídeo para favoritar."
+                    ? "Nenhum favorito ainda.\nSegure um vídeo para favoritar."
                     : "Nenhum vídeo aqui.");
             if (selectButton != null)
                 selectButton.setVisibility(all.isEmpty() ? View.VISIBLE : View.GONE);
