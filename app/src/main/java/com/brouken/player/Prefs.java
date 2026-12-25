@@ -303,6 +303,20 @@ class Prefs {
         }
         bookmarks.add(position);
         Collections.sort(bookmarks);
+        saveBookmarks(bookmarks);
+        return bookmarks;
+    }
+
+    public List<Long> removeBookmark(final long position) {
+        List<Long> bookmarks = getBookmarks();
+        if (mediaUri == null)
+            return bookmarks;
+        bookmarks.removeIf(existing -> Math.abs(existing - position) < 1000);
+        saveBookmarks(bookmarks);
+        return bookmarks;
+    }
+
+    private void saveBookmarks(List<Long> bookmarks) {
         StringBuilder sb = new StringBuilder();
         for (long bookmark : bookmarks) {
             if (sb.length() > 0)
@@ -310,7 +324,6 @@ class Prefs {
             sb.append(bookmark);
         }
         mSharedPreferences.edit().putString(bookmarksKey(), sb.toString()).apply();
-        return bookmarks;
     }
 
     public void updateOrientation() {

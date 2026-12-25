@@ -177,6 +177,14 @@ public class PlayerActivity extends Activity {
     private PlayerControlView controlView;
     private CustomDefaultTimeBar timeBar;
     private LinearLayout markBar;
+    private ImageButton buttonBookmark;
+    private final android.os.Handler bookmarkHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable bookmarkStateUpdater = new Runnable() {
+        @Override public void run() {
+            updateBookmarkButtonState();
+            bookmarkHandler.postDelayed(this, 250);
+        }
+    };
     private java.util.List<Long> bookmarks = new ArrayList<>();
     private boolean resumePromptPending;
     private long resumePosition;
@@ -344,8 +352,10 @@ public class PlayerActivity extends Activity {
 
         playerView.setShowNextButton(false);
         playerView.setShowPreviousButton(false);
-        playerView.setShowFastForwardButton(false);
-        playerView.setShowRewindButton(false);
+        playerView.setShowFastForwardButton(true);
+        playerView.setShowRewindButton(true);
+        playerView.setFastForwardIncrementMs(10000);
+        playerView.setRewindIncrementMs(10000);
 
         playerView.setRepeatToggleModes(Player.REPEAT_MODE_ONE);
 
@@ -487,6 +497,12 @@ public class PlayerActivity extends Activity {
         markBar.setLayoutParams(markParams);
         markBar.setPadding(Utils.dpToPx(8), 0, Utils.dpToPx(8), 0);
 
+        ImageButton buttonMarkPrev = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonMarkPrev.setImageResource(R.drawable.ic_mark_prev_24dp);
+        buttonMarkPrev.setContentDescription(getString(R.string.button_mark_prev));
+        buttonMarkPrev.setOnClickListener(view -> goToBookmark(false));
+        markBar.addView(buttonMarkPrev);
+
         ImageButton buttonMarkNext = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
         buttonMarkNext.setImageResource(R.drawable.ic_mark_next_24dp);
         buttonMarkNext.setContentDescription(getString(R.string.button_mark_next));
@@ -497,18 +513,14 @@ public class PlayerActivity extends Activity {
         markSpacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         markBar.addView(markSpacer);
 
-        ImageButton buttonBookmark = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonBookmark = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
         buttonBookmark.setImageResource(R.drawable.ic_bookmark_24dp);
         buttonBookmark.setContentDescription(getString(R.string.button_bookmark));
-        buttonBookmark.setOnClickListener(view -> addBookmark());
+        buttonBookmark.setOnClickListener(view -> toggleBookmark());
         markBar.addView(buttonBookmark);
 
-        ImageButton buttonMarkPrev = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
-        buttonMarkPrev.setImageResource(R.drawable.ic_mark_prev_24dp);
-        buttonMarkPrev.setContentDescription(getString(R.string.button_mark_prev));
-        buttonMarkPrev.setOnClickListener(view -> goToBookmark(false));
-        markBar.addView(buttonMarkPrev);
-
+        markBar.setAlpha(0f);
+        markBar.setVisibility(View.GONE);
         centerView.addView(markBar);
 
         titleView.setOnLongClickListener(view -> {
@@ -616,9 +628,9 @@ public class PlayerActivity extends Activity {
             }
             return windowInsets;
         });
-        // Luzinha amarela das marcas na barra de progresso
-        timeBar.setAdMarkerColor(Color.rgb(0xFF, 0xD6, 0x00));
-        timeBar.setPlayedAdMarkerColor(Color.rgb(0xFF, 0xD6, 0x00));
+        // Marca vermelha bem visivel na barra de progresso
+        timeBar.setAdMarkerColor(Color.rgb(0xFF, 0x17, 0x44));
+        timeBar.setPlayedAdMarkerColor(Color.rgb(0xFF, 0x17, 0x44));
 
         try {
             CustomDefaultTrackNameProvider customDefaultTrackNameProvider = new CustomDefaultTrackNameProvider(getResources());
@@ -777,8 +789,19 @@ public class PlayerActivity extends Activity {
             public void onVisibilityChanged(int visibility) {
                 controllerVisible = visibility == View.VISIBLE;
                 controllerVisibleFully = playerView.isControllerFullyVisible();
-                if (markBar != null)
-                    markBar.setVisibility(visibility);
+                if (markBar != null) {
+                    markBar.animate().cancel();
+                    if (visibility == View.VISIBLE) {
+                        markBar.setVisibility(View.VISIBLE);
+                        markBar.animate().alpha(1f).setDuration(200).start();
+                        bookmarkHandler.removeCallbacks(bookmarkStateUpdater);
+                        bookmarkHandler.post(bookmarkStateUpdater);
+                    } else {
+                        bookmarkHandler.removeCallbacks(bookmarkStateUpdater);
+                        markBar.animate().alpha(0f).setDuration(200)
+                                .withEndAction(() -> markBar.setVisibility(View.GONE)).start();
+                    }
+                }
 
                 if (PlayerActivity.restoreControllerTimeout) {
                     restoreControllerTimeout = false;
@@ -1455,6 +1478,7 @@ public class PlayerActivity extends Activity {
             resumePromptPending = resumePosition > 3000 && !apiAccess && !apiAccessPartial;
             bookmarks = mPrefs.getBookmarks();
             updateBookmarkMarkers();
+            updateBookmarkButtonState();
             player.setMediaItem(mediaItemBuilder.build(), resumePosition);
 
             try {
@@ -2485,12 +2509,41 @@ public class PlayerActivity extends Activity {
         timeBar.setAdGroupTimesMs(times, played, times.length);
     }
 
-    private void addBookmark() {
+    private Long bookmarkAtCurrentPosition() {
+        if (player == null)
+            return null;
+        long pos = player.getCurrentPosition();
+        for (long mark : bookmarks) {
+            if (Math.abs(mark - pos) < 700)
+                return mark;
+        }
+        return null;
+    }
+
+    private void updateBookmarkButtonState() {
+        if (buttonBookmark == null)
+            return;
+        boolean onMark = bookmarkAtCurrentPosition() != null;
+        buttonBookmark.setImageResource(onMark
+                ? R.drawable.ic_bookmark_filled_24dp
+                : R.drawable.ic_bookmark_24dp);
+    }
+
+    private void toggleBookmark() {
         if (player == null)
             return;
-        bookmarks = mPrefs.addBookmark(player.getCurrentPosition());
-        updateBookmarkMarkers();
-        Utils.showText(playerView, getString(R.string.bookmark_added));
+        Long existing = bookmarkAtCurrentPosition();
+        if (existing != null) {
+            bookmarks = mPrefs.removeBookmark(existing);
+            updateBookmarkMarkers();
+            updateBookmarkButtonState();
+            Utils.showText(playerView, getString(R.string.bookmark_removed));
+        } else {
+            bookmarks = mPrefs.addBookmark(player.getCurrentPosition());
+            updateBookmarkMarkers();
+            updateBookmarkButtonState();
+            Utils.showText(playerView, getString(R.string.bookmark_added));
+        }
         resetHideCallbacks();
     }
 
@@ -2524,6 +2577,8 @@ public class PlayerActivity extends Activity {
                 target = bookmarks.get(bookmarks.size() - 1);
         }
         player.seekTo(target);
+        updateBookmarkMarkers();
+        bookmarkHandler.postDelayed(this::updateBookmarkButtonState, 350);
         Utils.showText(playerView, Utils.formatMilis(target));
         resetHideCallbacks();
     }
