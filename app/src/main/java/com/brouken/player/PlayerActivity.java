@@ -2482,7 +2482,7 @@ public class PlayerActivity extends Activity {
         boolean[] played = new boolean[bookmarks.size()];
         for (int i = 0; i < bookmarks.size(); i++)
             times[i] = bookmarks.get(i);
-        timeBar.setAdGroupTimesMs(times, played);
+        timeBar.setAdGroupTimesMs(times, played, times.length);
     }
 
     private void addBookmark() {
