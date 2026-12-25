@@ -1,0 +1,41 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - uses: bazel-contrib/setup-bazel@0.19.0
+        with:
+          module-root: libraries/decoder_iamf/iamf_tools
+          bazelisk-cache: true
+          disk-cache: true
+          repository-cache: true
+
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build meson nasm
+
+      - run: keytool -genkeypair -keystore keystore.jks -alias key -keyalg RSA -keysize 2048 -validity 10000 -storepass justplayer -keypass justplayer -dname "CN=Just Player"
+      - run: ./gradlew assembleLatestUniversalRelease
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/keystore.jks
+          KEYSTORE_PASSWORD: justplayer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: just-player
+          path: app/build/outputs/apk/latestUniversal/release/*.apk
+          if-no-files-found: error
