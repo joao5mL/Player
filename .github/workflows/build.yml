@@ -1,0 +1,37 @@
+name: Build Debug APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - uses: bazel-contrib/setup-bazel@0.19.0
+        with:
+          module-root: libraries/decoder_iamf/iamf_tools
+          bazelisk-cache: true
+          disk-cache: true
+          repository-cache: true
+
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build meson nasm
+
+      - run: ./gradlew assembleLatestUniversalDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: just-player-debug
+          path: app/build/outputs/apk/latestUniversal/debug/*.apk
+          if-no-files-found: error
