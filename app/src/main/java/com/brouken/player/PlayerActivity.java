@@ -1734,6 +1734,9 @@ public class PlayerActivity extends Activity {
                             mPrefs.updatePosition(0);
                             play = true;
                         } else {
+                            // Pausado atras do aviso: so toca depois da escolha
+                            play = false;
+                            player.pause();
                             showResumePrompt();
                         }
                     }
@@ -2584,7 +2587,10 @@ public class PlayerActivity extends Activity {
     }
 
     private void showResumePrompt() {
+        if (player != null)
+            player.pause();
         new AlertDialog.Builder(this)
+                .setCancelable(false)
                 .setTitle(R.string.resume_title)
                 .setMessage(Utils.formatMilis(resumePosition))
                 .setPositiveButton(R.string.resume_continue, (dialog, which) -> {

@@ -84,6 +84,8 @@ class Prefs {
     public boolean subtitleStyleBold = false;
 
     private LinkedHashMap positions;
+    // Posicao de retomada so na sessao atual do app (fechou o app, ja era)
+    private static final LinkedHashMap<String, Long> sessionPositions = new LinkedHashMap<>();
 
     public boolean persistentMode = true;
     public long nonPersitentPosition = -1L;
@@ -180,15 +182,12 @@ class Prefs {
         if (mediaUri == null)
             return;
 
-        while (positions.size() > 100)
-            positions.remove(positions.keySet().toArray()[0]);
+        while (sessionPositions.size() > 100)
+            sessionPositions.remove(sessionPositions.keySet().toArray()[0]);
 
-        if (persistentMode) {
-            positions.put(mediaUri.toString(), position);
-            savePositions();
-        } else {
-            nonPersitentPosition = position;
-        }
+        // So memoria da sessao: nao grava pra proxima abertura do app
+        sessionPositions.put(mediaUri.toString(), position);
+        nonPersitentPosition = position;
     }
 
     public void updateBrightness(final int brightness) {
@@ -240,11 +239,9 @@ class Prefs {
     }
 
     public long getPosition() {
-        if (!persistentMode) {
-            return nonPersitentPosition;
-        }
-
-        Object val = positions.get(mediaUri.toString());
+        if (mediaUri == null)
+            return 0L;
+        Object val = sessionPositions.get(mediaUri.toString());
         if (val != null)
             return (long) val;
 
@@ -253,7 +250,7 @@ class Prefs {
             final String searchPath = SubtitleUtils.getTrailPathFromUri(mediaUri);
             if (searchPath == null || searchPath.length() < 1)
                 return 0L;
-            final Set<String> keySet = positions.keySet();
+            final Set<String> keySet = sessionPositions.keySet();
             final Object[] keys = keySet.toArray();
             for (int i = keys.length; i > 0; i--) {
                 final String key = (String) keys[i - 1];
@@ -261,7 +258,7 @@ class Prefs {
                 if (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
                     final String keyPath = SubtitleUtils.getTrailPathFromUri(uri);
                     if (searchPath.equals(keyPath)) {
-                        return (long) positions.get(key);
+                        return (long) sessionPositions.get(key);
                     }
                 }
             }
