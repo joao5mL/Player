@@ -7,9 +7,11 @@ import android.content.ContentUris;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -21,16 +23,19 @@ import android.os.Looper;
 import android.os.StatFs;
 import android.provider.MediaStore;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
 import android.widget.BaseAdapter;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -49,47 +54,47 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Home em pe com os videos reais do aparelho (MediaStore). */
+/** Home em pe com os videos reais do aparelho (MediaStore), verde do app. */
 public class HomeActivity extends Activity {
 
     private static final int REQ_PERMISSION = 42;
-    private static final int ORANGE = Color.rgb(255, 122, 0);
-    private static final int BG = Color.BLACK;
-    private static final int CARD = Color.rgb(17, 17, 17);
-    private static final int CHIP = Color.rgb(26, 26, 26);
-    private static final int MUTED = Color.rgb(170, 170, 170);
+    private static final int REQ_PICK = 43;
+    private static final int GREEN = Color.rgb(61, 220, 132); // #3DDC84, verde do app
+    private static final int BG = Color.rgb(11, 11, 16);
+    private static final int SURFACE = Color.rgb(26, 26, 34);
+    private static final int CHIP = Color.rgb(30, 30, 40);
+    private static final int MUTED = Color.rgb(168, 168, 180);
+    private static final int ON_GREEN = Color.rgb(6, 32, 20);
 
     private enum Tab { TUDO, RECENTES, FAVORITOS, PASTAS }
     private enum Section { LOCAL, DOWNLOADS }
 
     static class VideoItem {
-        long id;
-        Uri uri;
-        String name;
-        String bucket;
-        String relativePath;
-        long durationMs;
-        long sizeBytes;
-        long dateAdded;
+        long id; Uri uri; String name; String bucket; String relativePath;
+        long durationMs; long sizeBytes; long dateAdded;
     }
 
     private final List<VideoItem> all = new ArrayList<>();
     private final List<VideoItem> shown = new ArrayList<>();
     private final Map<Long, Bitmap> thumbCache = new HashMap<>();
-    private final ExecutorService thumbExecutor = Executors.newFixedThreadPool(3);
+    private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private Tab tab = Tab.TUDO;
     private Section section = Section.LOCAL;
     private String query = "";
     private String selectedBucket = null;
+    private boolean sortByName = true;
     private Set<String> favorites = new HashSet<>();
 
     private GridView grid;
     private TextView emptyView;
-    private TextView summaryView;
+    private TextView summaryTitle;
+    private TextView summarySub;
+    private TextView sectionTitle;
     private LinearLayout chipsRow;
     private LinearLayout bottomRow;
+    private EditText search;
     private VideoAdapter adapter;
 
     private int dp(int v) {
@@ -103,38 +108,45 @@ public class HomeActivity extends Activity {
         return d;
     }
 
+    private TextView label(String text, float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private ImageView icon(int res, int sizeDp, int tint) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        iv.setImageTintList(ColorStateList.valueOf(tint));
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return iv;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Barras do sistema visiveis, fundo AMOLED.
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         favorites = new HashSet<>(getSharedPreferences("home", MODE_PRIVATE)
                 .getStringSet("favorites", new HashSet<>()));
         buildUi();
-        if (hasPermission()) {
-            loadVideos();
-        } else {
-            showPermissionMessage();
-            requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION);
-        }
+        if (hasPermission()) loadVideos();
+        else { showPermissionMessage(); requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION); }
     }
 
-    @Override
-    protected void onResume() {
+    @Override protected void onResume() {
         super.onResume();
         if (hasPermission() && !all.isEmpty()) loadVideos();
     }
 
-    @Override
-    protected void onDestroy() {
-        thumbExecutor.shutdownNow();
-        super.onDestroy();
-    }
+    @Override protected void onDestroy() { executor.shutdownNow(); super.onDestroy(); }
 
     private String neededPermission() {
-        if (Build.VERSION.SDK_INT >= 33) return Manifest.permission.READ_MEDIA_VIDEO;
-        return Manifest.permission.READ_EXTERNAL_STORAGE;
+        return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_VIDEO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
     }
 
     private boolean hasPermission() {
@@ -146,11 +158,20 @@ public class HomeActivity extends Activity {
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERMISSION) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                loadVideos();
-            } else {
-                showPermissionMessage();
-            }
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadVideos();
+            else showPermissionMessage();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Intent intent = new Intent(this, PlayerActivity.class);
+            intent.setAction(Intent.ACTION_VIEW);
+            intent.setDataAndType(data.getData(), "video/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
         }
     }
 
@@ -158,39 +179,68 @@ public class HomeActivity extends Activity {
         emptyView.setVisibility(View.VISIBLE);
         emptyView.setText("O Just Player precisa de permissão para ver os vídeos do celular.\n\n"
                 + "Sem ela a Home fica vazia. Toque aqui para permitir.");
-        emptyView.setOnClickListener(v ->
-                requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION));
-        summaryView.setText("Sem permissão de vídeos");
-    }
-
-    private TextView label(String text, int sp, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
+        emptyView.setOnClickListener(v -> requestPermissions(new String[]{neededPermission()}, REQ_PERMISSION));
+        summaryTitle.setText("Sem permissão de vídeos");
+        summarySub.setText("");
     }
 
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(16), dp(12), dp(16), dp(8));
+        // Insets de verdade: nada embaixo da barra de status nem dos botoes do sistema.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top, bottom, left, right;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top; bottom = bars.bottom; left = bars.left; right = bars.right;
+            } else {
+                top = insets.getSystemWindowInsetTop(); bottom = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft(); right = insets.getSystemWindowInsetRight();
+            }
+            v.setPadding(left + dp(16), top + dp(6), right + dp(16), bottom);
+            return insets;
+        });
 
-        TextView title = label("Just Player", 28, Color.WHITE, true);
-        root.addView(title);
+        // Topo: logo verde + titulo + busca/ordenar/menu (vetores)
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = icon(R.drawable.ic_home_play, 26, GREEN);
+        top.addView(logo);
+        TextView title = label("Just Player", 22, Color.WHITE, true);
+        title.setPadding(dp(8), 0, 0, 0);
+        top.addView(title);
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        top.addView(spacer);
+        top.addView(topIcon(R.drawable.ic_home_search, v -> {
+            search.setVisibility(search.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            if (search.getVisibility() == View.VISIBLE) search.requestFocus();
+        }));
+        top.addView(topIcon(R.drawable.ic_home_sort, v -> {
+            sortByName = !sortByName;
+            Toast.makeText(this, sortByName ? "Ordenado por nome" : "Ordenado por data",
+                    Toast.LENGTH_SHORT).show();
+            applyFilter();
+        }));
+        top.addView(topIcon(R.drawable.ic_home_more, v ->
+                startActivity(new Intent(this, SettingsActivity.class))));
+        root.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
-        EditText search = new EditText(this);
+        search = new EditText(this);
         search.setHint("Buscar vídeo");
         search.setHintTextColor(MUTED);
         search.setTextColor(Color.WHITE);
+        search.setTextSize(14);
         search.setSingleLine(true);
-        search.setBackground(rounded(CHIP, 24));
-        search.setPadding(dp(16), dp(10), dp(16), dp(10));
+        search.setBackground(rounded(CHIP, 20));
+        search.setPadding(dp(14), dp(8), dp(14), dp(8));
+        search.setVisibility(View.GONE);
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        searchLp.topMargin = dp(4); searchLp.bottomMargin = dp(4);
         search.setLayoutParams(searchLp);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -202,18 +252,35 @@ public class HomeActivity extends Activity {
         });
         root.addView(search);
 
+        // Chips com icone, rolando de lado pra nunca espremer
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
         chipsRow = new LinearLayout(this);
         chipsRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipsLp.topMargin = dp(12);
-        chipsRow.setLayoutParams(chipsLp);
-        root.addView(chipsRow);
+        chipsRow.setPadding(0, dp(6), 0, dp(6));
+        chipsScroll.addView(chipsRow);
+        root.addView(chipsScroll);
         buildChips();
 
-        summaryView = label("", 13, MUTED, false);
-        summaryView.setPadding(0, dp(12), 0, dp(4));
-        root.addView(summaryView);
+        // Secao: relogio + nome + Ver tudo
+        LinearLayout sectionRow = new LinearLayout(this);
+        sectionRow.setOrientation(LinearLayout.HORIZONTAL);
+        sectionRow.setGravity(Gravity.CENTER_VERTICAL);
+        sectionRow.setPadding(0, dp(8), 0, dp(8));
+        sectionRow.addView(icon(R.drawable.ic_home_clock, 20, GREEN));
+        sectionTitle = label("Recentes", 16, Color.WHITE, true);
+        sectionTitle.setPadding(dp(8), 0, 0, 0);
+        sectionRow.addView(sectionTitle);
+        View spacer2 = new View(this);
+        spacer2.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        sectionRow.addView(spacer2);
+        TextView verTudo = label("Ver tudo", 13, GREEN, false);
+        verTudo.setOnClickListener(v -> { tab = Tab.TUDO; section = Section.LOCAL; refresh(); });
+        sectionRow.addView(verTudo);
+        ImageView chevron = icon(R.drawable.ic_home_chevron, 18, GREEN);
+        chevron.setOnClickListener(v -> { tab = Tab.TUDO; section = Section.LOCAL; refresh(); });
+        sectionRow.addView(chevron);
+        root.addView(sectionRow);
 
         FrameLayout frame = new FrameLayout(this);
         frame.setLayoutParams(new LinearLayout.LayoutParams(
@@ -221,84 +288,147 @@ public class HomeActivity extends Activity {
         grid = new GridView(this);
         grid.setNumColumns(2);
         grid.setHorizontalSpacing(dp(12));
-        grid.setVerticalSpacing(dp(16));
+        grid.setVerticalSpacing(dp(14));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setClipToPadding(false);
         adapter = new VideoAdapter();
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent, view, position, id) -> openVideo(shown.get(position)));
-        grid.setOnItemLongClickListener((parent, view, position, id) -> {
-            toggleFavorite(shown.get(position));
-            return true;
-        });
+        grid.setOnItemClickListener((p, v, pos, id) -> openVideo(shown.get(pos)));
+        grid.setOnItemLongClickListener((p, v, pos, id) -> { toggleFavorite(shown.get(pos)); return true; });
         frame.addView(grid);
-        emptyView = label("", 15, MUTED, false);
+        emptyView = label("", 14, MUTED, false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setPadding(dp(24), dp(24), dp(24), dp(24));
         emptyView.setVisibility(View.GONE);
         frame.addView(emptyView);
+
+        // Botao flutuante verde (vetor de video) abre o seletor de arquivo
+        ImageView fab = icon(R.drawable.ic_home_videocam, 26, ON_GREEN);
+        fab.setBackground(rounded(GREEN, 16));
+        fab.setPadding(dp(13), dp(13), dp(13), dp(13));
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(52), dp(52));
+        fabLp.gravity = Gravity.BOTTOM | Gravity.END;
+        fabLp.bottomMargin = dp(70);
+        fab.setLayoutParams(fabLp);
+        fab.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("video/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick, REQ_PICK);
+        });
+        frame.addView(fab);
         root.addView(frame);
 
+        // Barrinha de resumo
+        LinearLayout summary = new LinearLayout(this);
+        summary.setOrientation(LinearLayout.HORIZONTAL);
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        summary.setBackground(rounded(SURFACE, 16));
+        summary.setPadding(dp(14), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        sumLp.topMargin = dp(8); sumLp.bottomMargin = dp(8);
+        summary.setLayoutParams(sumLp);
+        summary.addView(icon(R.drawable.ic_home_folder, 24, GREEN));
+        LinearLayout summaryTexts = new LinearLayout(this);
+        summaryTexts.setOrientation(LinearLayout.VERTICAL);
+        summaryTexts.setPadding(dp(12), 0, 0, 0);
+        summaryTexts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        summaryTitle = label("", 13, Color.WHITE, true);
+        summarySub = label("", 11, MUTED, false);
+        summaryTexts.addView(summaryTitle);
+        summaryTexts.addView(summarySub);
+        summary.addView(summaryTexts);
+        ImageView expand = icon(R.drawable.ic_home_expand, 20, Color.WHITE);
+        expand.setBackground(rounded(CHIP, 14));
+        expand.setPadding(dp(8), dp(8), dp(8), dp(8));
+        expand.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        expand.setOnClickListener(v -> grid.smoothScrollToPosition(0));
+        summary.addView(expand);
+        root.addView(summary);
+
+        // Navegacao inferior com icones, sem Em alta
         bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-        bottomRow.setPadding(0, dp(8), 0, dp(4));
+        bottomRow.setBackground(rounded(SURFACE, 20));
+        bottomRow.setPadding(dp(4), dp(6), dp(4), dp(6));
+        LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        bottomLp.bottomMargin = dp(6);
+        bottomRow.setLayoutParams(bottomLp);
         root.addView(bottomRow);
         buildBottom();
 
         setContentView(root);
+        root.requestApplyInsets();
     }
 
-    private Button pill(String text, boolean selected, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(14);
-        b.setTextColor(selected ? Color.WHITE : MUTED);
-        b.setBackground(rounded(selected ? ORANGE : CHIP, 24));
-        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+    private ImageView topIcon(int res, View.OnClickListener click) {
+        ImageView iv = icon(res, 24, Color.WHITE);
+        iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        iv.setOnClickListener(click);
+        return iv;
+    }
+
+    private View chip(int iconRes, String text, boolean selected, View.OnClickListener click) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setBackground(rounded(selected ? GREEN : CHIP, 18));
+        c.setPadding(dp(14), 0, dp(14), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
         lp.rightMargin = dp(8);
-        b.setLayoutParams(lp);
-        b.setOnClickListener(click);
-        return b;
+        c.setLayoutParams(lp);
+        c.addView(icon(iconRes, 16, selected ? ON_GREEN : Color.WHITE));
+        TextView t = label(text, 13, selected ? ON_GREEN : Color.WHITE, selected);
+        t.setSingleLine(true);
+        t.setPadding(dp(6), 0, 0, 0);
+        c.addView(t);
+        c.setOnClickListener(click);
+        return c;
     }
 
     private void buildChips() {
         chipsRow.removeAllViews();
-        chipsRow.addView(pill("Tudo", tab == Tab.TUDO, v -> { tab = Tab.TUDO; refresh(); }));
-        chipsRow.addView(pill("Recentes", tab == Tab.RECENTES, v -> { tab = Tab.RECENTES; refresh(); }));
-        chipsRow.addView(pill("Favoritos", tab == Tab.FAVORITOS, v -> { tab = Tab.FAVORITOS; refresh(); }));
+        chipsRow.addView(chip(R.drawable.ic_home_play, "Tudo", tab == Tab.TUDO,
+                v -> { tab = Tab.TUDO; refresh(); }));
+        chipsRow.addView(chip(R.drawable.ic_home_movie, "Recentes", tab == Tab.RECENTES,
+                v -> { tab = Tab.RECENTES; refresh(); }));
+        chipsRow.addView(chip(R.drawable.ic_home_star, "Favoritos", tab == Tab.FAVORITOS,
+                v -> { tab = Tab.FAVORITOS; refresh(); }));
         String pastas = selectedBucket == null ? "Pastas" : "Pastas: " + selectedBucket;
-        chipsRow.addView(pill(pastas, tab == Tab.PASTAS, v -> chooseBucket()));
+        chipsRow.addView(chip(R.drawable.ic_home_folder, pastas, tab == Tab.PASTAS,
+                v -> chooseBucket()));
     }
 
     private void buildBottom() {
         bottomRow.removeAllViews();
-        bottomRow.addView(bottomItem("Local", section == Section.LOCAL, v -> {
-            section = Section.LOCAL; refresh();
-        }));
-        bottomRow.addView(bottomItem("Downloads", section == Section.DOWNLOADS, v -> {
-            section = Section.DOWNLOADS; refresh();
-        }));
-        bottomRow.addView(bottomItem("Configurações", false, v ->
-                startActivity(new Intent(this, SettingsActivity.class))));
+        bottomRow.addView(bottomItem(R.drawable.ic_home_home, "Local",
+                section == Section.LOCAL, v -> { section = Section.LOCAL; refresh(); }));
+        bottomRow.addView(bottomItem(R.drawable.ic_home_download, "Downloads",
+                section == Section.DOWNLOADS, v -> { section = Section.DOWNLOADS; refresh(); }));
+        bottomRow.addView(bottomItem(R.drawable.ic_home_settings, "Configurações",
+                false, v -> startActivity(new Intent(this, SettingsActivity.class))));
     }
 
-    private TextView bottomItem(String text, boolean selected, View.OnClickListener click) {
-        TextView t = label(text, 14, selected ? ORANGE : MUTED, selected);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(10), 0, dp(10));
-        t.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        t.setOnClickListener(click);
-        return t;
+    private View bottomItem(int iconRes, String text, boolean selected, View.OnClickListener click) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        item.addView(icon(iconRes, 22, selected ? GREEN : MUTED));
+        TextView t = label(text, 11, selected ? GREEN : MUTED, selected);
+        t.setSingleLine(true);
+        item.addView(t);
+        item.setOnClickListener(click);
+        return item;
     }
 
-    private void refresh() {
-        buildChips();
-        buildBottom();
-        applyFilter();
-    }
+    private void refresh() { buildChips(); buildBottom(); applyFilter(); }
 
     private void chooseBucket() {
         Map<String, Integer> buckets = new LinkedHashMap<>();
@@ -313,27 +443,19 @@ public class HomeActivity extends Activity {
         List<String> names = new ArrayList<>(buckets.keySet());
         String[] labels = new String[names.size() + 1];
         labels[0] = "Todas as pastas";
-        for (int i = 0; i < names.size(); i++) {
+        for (int i = 0; i < names.size(); i++)
             labels[i + 1] = names.get(i) + " (" + buckets.get(names.get(i)) + ")";
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Pastas")
-                .setItems(labels, (dialog, which) -> {
-                    selectedBucket = which == 0 ? null : names.get(which - 1);
-                    tab = Tab.PASTAS;
-                    refresh();
-                })
-                .show();
+        new AlertDialog.Builder(this).setTitle("Pastas").setItems(labels, (d, which) -> {
+            selectedBucket = which == 0 ? null : names.get(which - 1);
+            tab = Tab.PASTAS;
+            refresh();
+        }).show();
     }
 
     private void loadVideos() {
-        thumbExecutor.execute(() -> {
+        executor.execute(() -> {
             List<VideoItem> result = queryVideos();
-            mainHandler.post(() -> {
-                all.clear();
-                all.addAll(result);
-                applyFilter();
-            });
+            mainHandler.post(() -> { all.clear(); all.addAll(result); applyFilter(); });
         });
     }
 
@@ -353,9 +475,9 @@ public class HomeActivity extends Activity {
             projection.add(MediaStore.Video.Media.DATA);
         }
         Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-        String sort = MediaStore.Video.Media.DATE_ADDED + " DESC";
         try (Cursor cursor = getContentResolver().query(collection,
-                projection.toArray(new String[0]), null, null, sort)) {
+                projection.toArray(new String[0]), null, null,
+                MediaStore.Video.Media.DATE_ADDED + " DESC")) {
             if (cursor == null) return result;
             int idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID);
             int nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME);
@@ -384,7 +506,6 @@ public class HomeActivity extends Activity {
                 result.add(item);
             }
         } catch (SecurityException e) {
-            // Permissao revogada no meio: Home mostra a mensagem de permissao.
             mainHandler.post(this::showPermissionMessage);
         }
         return result;
@@ -408,10 +529,11 @@ public class HomeActivity extends Activity {
             if (!query.isEmpty() && !item.name.toLowerCase(Locale.ROOT).contains(query)) continue;
             shown.add(item);
         }
-        // "Tudo" em ordem alfabetica; as outras abas ficam das mais novas pras antigas.
-        if (tab == Tab.TUDO) {
-            shown.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
-        }
+        if (sortByName) shown.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        else shown.sort((a, b) -> Long.compare(b.dateAdded, a.dateAdded));
+        sectionTitle.setText(section == Section.DOWNLOADS ? "Downloads"
+                : tab == Tab.FAVORITOS ? "Favoritos"
+                : tab == Tab.PASTAS ? "Pastas" : "Recentes");
         adapter.notifyDataSetChanged();
         if (hasPermission()) {
             emptyView.setOnClickListener(null);
@@ -420,58 +542,41 @@ public class HomeActivity extends Activity {
                 emptyView.setText(tab == Tab.FAVORITOS
                         ? "Nenhum favorito ainda.\nSegure um vídeo para favoritar."
                         : "Nenhum vídeo aqui.");
-            } else {
-                emptyView.setVisibility(View.GONE);
-            }
-            summaryView.setText(shown.size() + (shown.size() == 1 ? " vídeo" : " vídeos")
-                    + "  •  " + freeSpaceText());
+            } else emptyView.setVisibility(View.GONE);
+            summaryTitle.setText(shown.size() + (shown.size() == 1 ? " vídeo" : " vídeos"));
+            summarySub.setText(freeSpaceText());
         }
     }
 
     private String freeSpaceText() {
         try {
-            StatFs stat = new StatFs(Environment.getExternalStorageDirectory().getPath());
-            long free = stat.getAvailableBytes();
+            long free = new StatFs(Environment.getExternalStorageDirectory().getPath())
+                    .getAvailableBytes();
             return formatSize(free) + " livres";
-        } catch (Exception e) {
-            return "";
-        }
+        } catch (Exception e) { return ""; }
     }
 
     private String formatSize(long bytes) {
         if (bytes <= 0) return "0 B";
         String[] units = {"B", "KB", "MB", "GB", "TB"};
-        double value = bytes;
-        int unit = 0;
-        while (value >= 1024 && unit < units.length - 1) {
-            value /= 1024;
-            unit++;
-        }
+        double value = bytes; int unit = 0;
+        while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
         return String.format(Locale.ROOT, value >= 100 ? "%.0f %s" : "%.1f %s", value, units[unit]);
     }
 
     private String formatDuration(long ms) {
         if (ms <= 0) return "";
-        long totalSeconds = ms / 1000;
-        long h = totalSeconds / 3600;
-        long m = (totalSeconds % 3600) / 60;
-        long s = totalSeconds % 60;
-        if (h > 0) return String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s);
-        return String.format(Locale.ROOT, "%02d:%02d", m, s);
+        long s = ms / 1000, h = s / 3600, m = (s % 3600) / 60;
+        return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s % 60)
+                : String.format(Locale.ROOT, "%02d:%02d", m, s % 60);
     }
 
     private void toggleFavorite(VideoItem item) {
         String key = item.uri.toString();
-        boolean added;
-        if (favorites.contains(key)) {
-            favorites.remove(key);
-            added = false;
-        } else {
-            favorites.add(key);
-            added = true;
-        }
-        SharedPreferences prefs = getSharedPreferences("home", MODE_PRIVATE);
-        prefs.edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
+        boolean added = !favorites.contains(key);
+        if (added) favorites.add(key); else favorites.remove(key);
+        getSharedPreferences("home", MODE_PRIVATE).edit()
+                .putStringSet("favorites", new HashSet<>(favorites)).apply();
         Toast.makeText(this, added ? "Favoritado" : "Removido dos favoritos",
                 Toast.LENGTH_SHORT).show();
         applyFilter();
@@ -493,17 +598,15 @@ public class HomeActivity extends Activity {
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             VideoItem item = shown.get(position);
-            LinearLayout card;
-            ImageView thumb;
-            TextView duration;
-            TextView name;
-            TextView meta;
+            LinearLayout card; ImageView thumb; TextView duration, name, meta; ImageView dots;
             if (convertView instanceof LinearLayout) {
                 card = (LinearLayout) convertView;
                 FrameLayout frame = (FrameLayout) card.getChildAt(0);
                 thumb = (ImageView) frame.getChildAt(0);
                 duration = (TextView) frame.getChildAt(1);
-                name = (TextView) card.getChildAt(1);
+                LinearLayout nameRow = (LinearLayout) card.getChildAt(1);
+                name = (TextView) nameRow.getChildAt(0);
+                dots = (ImageView) nameRow.getChildAt(1);
                 meta = (TextView) card.getChildAt(2);
             } else {
                 card = new LinearLayout(HomeActivity.this);
@@ -511,67 +614,79 @@ public class HomeActivity extends Activity {
                 FrameLayout frame = new FrameLayout(HomeActivity.this);
                 thumb = new ImageView(HomeActivity.this);
                 thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setBackground(rounded(CARD, 12));
+                thumb.setBackground(rounded(SURFACE, 12));
+                thumb.setClipToOutline(true);
+                thumb.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
+                    }
+                });
                 frame.addView(thumb, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(110)));
-                duration = label("", 12, Color.WHITE, true);
-                duration.setBackground(rounded(Color.argb(180, 0, 0, 0), 8));
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(96)));
+                duration = label("", 11, Color.WHITE, true);
+                duration.setBackground(rounded(Color.argb(190, 0, 0, 0), 7));
                 duration.setPadding(dp(6), dp(2), dp(6), dp(2));
                 FrameLayout.LayoutParams durLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 durLp.gravity = Gravity.BOTTOM | Gravity.END;
-                durLp.rightMargin = dp(6);
-                durLp.bottomMargin = dp(6);
+                durLp.rightMargin = dp(6); durLp.bottomMargin = dp(6);
                 frame.addView(duration, durLp);
                 card.addView(frame);
-                name = label("", 14, Color.WHITE, false);
+                LinearLayout nameRow = new LinearLayout(HomeActivity.this);
+                nameRow.setOrientation(LinearLayout.HORIZONTAL);
+                nameRow.setGravity(Gravity.CENTER_VERTICAL);
+                nameRow.setPadding(0, dp(6), 0, 0);
+                name = label("", 13, Color.WHITE, false);
                 name.setMaxLines(1);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                name.setPadding(0, dp(6), 0, 0);
-                card.addView(name);
-                meta = label("", 12, MUTED, false);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                nameRow.addView(name);
+                dots = icon(R.drawable.ic_home_more, 18, MUTED);
+                dots.setPadding(dp(4), dp(2), dp(4), dp(2));
+                dots.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(22)));
+                nameRow.addView(dots);
+                card.addView(nameRow);
+                meta = label("", 11, MUTED, false);
+                meta.setMaxLines(1);
+                meta.setEllipsize(TextUtils.TruncateAt.END);
                 card.addView(meta);
             }
             boolean fav = favorites.contains(item.uri.toString());
             name.setText((fav ? "★ " : "") + item.name);
-            name.setTextColor(Color.WHITE);
             meta.setText(formatSize(item.sizeBytes)
                     + (item.bucket == null ? "" : "  •  " + item.bucket));
             String dur = formatDuration(item.durationMs);
             duration.setText(dur);
             duration.setVisibility(dur.isEmpty() ? View.GONE : View.VISIBLE);
+            dots.setOnClickListener(v -> new AlertDialog.Builder(HomeActivity.this)
+                    .setTitle(item.name)
+                    .setItems(new String[]{fav ? "Remover dos favoritos" : "Favoritar", "Abrir"},
+                            (d, which) -> { if (which == 0) toggleFavorite(item); else openVideo(item); })
+                    .show());
             thumb.setTag(item.id);
             Bitmap cached = thumbCache.get(item.id);
-            if (cached != null) {
-                thumb.setImageBitmap(cached);
-            } else {
-                thumb.setImageBitmap(null);
-                loadThumb(item, thumb);
-            }
+            if (cached != null) thumb.setImageBitmap(cached);
+            else { thumb.setImageBitmap(null); loadThumb(item, thumb); }
             return card;
         }
 
         private void loadThumb(VideoItem item, ImageView thumb) {
-            thumbExecutor.execute(() -> {
+            executor.execute(() -> {
                 Bitmap bitmap = null;
                 try {
-                    if (Build.VERSION.SDK_INT >= 29) {
+                    if (Build.VERSION.SDK_INT >= 29)
                         bitmap = getContentResolver().loadThumbnail(item.uri, new Size(320, 200), null);
-                    } else {
-                        bitmap = MediaStore.Video.Thumbnails.getThumbnail(
-                                getContentResolver(), item.id,
-                                MediaStore.Video.Thumbnails.MINI_KIND, null);
-                    }
-                } catch (Exception ignored) {
-                    bitmap = null;
-                }
+                    else
+                        bitmap = MediaStore.Video.Thumbnails.getThumbnail(getContentResolver(),
+                                item.id, MediaStore.Video.Thumbnails.MINI_KIND, null);
+                } catch (Exception ignored) { bitmap = null; }
                 if (bitmap != null) {
                     Bitmap result = bitmap;
                     mainHandler.post(() -> {
                         thumbCache.put(item.id, result);
-                        if (thumb.getTag() != null && thumb.getTag().equals(item.id)) {
+                        if (item.id == (thumb.getTag() instanceof Long ? (Long) thumb.getTag() : -1))
                             thumb.setImageBitmap(result);
-                        }
                     });
                 }
             });
