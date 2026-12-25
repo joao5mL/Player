@@ -176,6 +176,10 @@ public class PlayerActivity extends Activity {
     private ProgressBar loadingProgressBar;
     private PlayerControlView controlView;
     private CustomDefaultTimeBar timeBar;
+    private LinearLayout markBar;
+    private java.util.List<Long> bookmarks = new ArrayList<>();
+    private boolean resumePromptPending;
+    private long resumePosition;
 
     private boolean restoreOrientationLock;
     private boolean restorePlayState;
@@ -232,6 +236,7 @@ public class PlayerActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         // Rotate ASAP, before super/inflating to avoid glitches with activity launch animation
         mPrefs = new Prefs(this);
+        mPrefs.orientation = Utils.Orientation.UNSPECIFIED;
         Utils.setOrientation(this, mPrefs.orientation);
 
         super.onCreate(savedInstanceState);
@@ -451,10 +456,10 @@ public class PlayerActivity extends Activity {
         buttonRotation.setContentDescription(getString(R.string.button_rotate));
         updateButtonRotation();
         buttonRotation.setOnClickListener(view -> {
-            mPrefs.orientation = Utils.getNextOrientation(mPrefs.orientation);
+            boolean portrait = getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+            mPrefs.orientation = portrait ? Utils.Orientation.SYSTEM : Utils.Orientation.VIDEO;
             Utils.setOrientation(PlayerActivity.this, mPrefs.orientation);
             updateButtonRotation();
-            Utils.showText(playerView, getString(mPrefs.orientation.description), 2500);
             resetHideCallbacks();
         });
 
@@ -472,6 +477,39 @@ public class PlayerActivity extends Activity {
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setTextDirection(View.TEXT_DIRECTION_LOCALE);
         centerView.addView(titleView);
+
+        markBar = new LinearLayout(this);
+        markBar.setOrientation(LinearLayout.HORIZONTAL);
+        markBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams markParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        markParams.gravity = android.view.Gravity.BOTTOM;
+        markBar.setLayoutParams(markParams);
+        markBar.setPadding(Utils.dpToPx(8), 0, Utils.dpToPx(8), 0);
+
+        ImageButton buttonMarkNext = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonMarkNext.setImageResource(R.drawable.ic_mark_next_24dp);
+        buttonMarkNext.setContentDescription(getString(R.string.button_mark_next));
+        buttonMarkNext.setOnClickListener(view -> goToBookmark(true));
+        markBar.addView(buttonMarkNext);
+
+        View markSpacer = new View(this);
+        markSpacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        markBar.addView(markSpacer);
+
+        ImageButton buttonBookmark = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonBookmark.setImageResource(R.drawable.ic_bookmark_24dp);
+        buttonBookmark.setContentDescription(getString(R.string.button_bookmark));
+        buttonBookmark.setOnClickListener(view -> addBookmark());
+        markBar.addView(buttonBookmark);
+
+        ImageButton buttonMarkPrev = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonMarkPrev.setImageResource(R.drawable.ic_mark_prev_24dp);
+        buttonMarkPrev.setContentDescription(getString(R.string.button_mark_prev));
+        buttonMarkPrev.setOnClickListener(view -> goToBookmark(false));
+        markBar.addView(buttonMarkPrev);
+
+        centerView.addView(markBar);
 
         titleView.setOnLongClickListener(view -> {
             // Prevent FileUriExposedException
@@ -562,14 +600,25 @@ public class PlayerActivity extends Activity {
                 Utils.setViewParams(findViewById(R.id.exo_progress), windowInsets.getSystemWindowInsetLeft(), 0, windowInsets.getSystemWindowInsetRight(), 0,
                         0, 0, 0, getResources().getDimensionPixelSize(R.dimen.exo_styled_progress_margin_bottom) + progressBarMarginBottom);
 
+                if (markBar != null) {
+                    FrameLayout.LayoutParams markLp = (FrameLayout.LayoutParams) markBar.getLayoutParams();
+                    markLp.bottomMargin = getResources().getDimensionPixelSize(R.dimen.exo_styled_progress_margin_bottom)
+                            + getResources().getDimensionPixelSize(R.dimen.exo_styled_progress_layout_height)
+                            + progressBarMarginBottom;
+                    markLp.leftMargin = windowInsets.getSystemWindowInsetLeft();
+                    markLp.rightMargin = windowInsets.getSystemWindowInsetRight();
+                    markBar.setLayoutParams(markLp);
+                }
+
                 Utils.setViewMargins(findViewById(R.id.exo_error_message), 0, windowInsets.getSystemWindowInsetTop() / 2, 0, getResources().getDimensionPixelSize(R.dimen.exo_error_message_margin_bottom) + windowInsets.getSystemWindowInsetBottom() / 2);
 
                 windowInsets.consumeSystemWindowInsets();
             }
             return windowInsets;
         });
-        timeBar.setAdMarkerColor(Color.argb(0x00, 0xFF, 0xFF, 0xFF));
-        timeBar.setPlayedAdMarkerColor(Color.argb(0x98, 0xFF, 0xFF, 0xFF));
+        // Luzinha amarela das marcas na barra de progresso
+        timeBar.setAdMarkerColor(Color.rgb(0xFF, 0xD6, 0x00));
+        timeBar.setPlayedAdMarkerColor(Color.rgb(0xFF, 0xD6, 0x00));
 
         try {
             CustomDefaultTrackNameProvider customDefaultTrackNameProvider = new CustomDefaultTrackNameProvider(getResources());
@@ -705,6 +754,18 @@ public class PlayerActivity extends Activity {
         }
         controls.addView(exoSettings);
 
+        // Todos os botoes dentro da tela, sem serem comidos/fora da area visivel
+        for (int i = 0; i < controls.getChildCount(); i++) {
+            View child = controls.getChildAt(i);
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (lp == null)
+                lp = new LinearLayout.LayoutParams(Utils.dpToPx(36), Utils.dpToPx(48));
+            lp.width = Utils.dpToPx(36);
+            lp.height = Utils.dpToPx(48);
+            child.setLayoutParams(lp);
+            child.setPadding(Utils.dpToPx(6), Utils.dpToPx(12), Utils.dpToPx(6), Utils.dpToPx(12));
+        }
+        horizontalScrollView.setFillViewport(true);
         exoBasicControls.addView(horizontalScrollView);
 
         if (Build.VERSION.SDK_INT > 23) {
@@ -716,6 +777,8 @@ public class PlayerActivity extends Activity {
             public void onVisibilityChanged(int visibility) {
                 controllerVisible = visibility == View.VISIBLE;
                 controllerVisibleFully = playerView.isControllerFullyVisible();
+                if (markBar != null)
+                    markBar.setVisibility(visibility);
 
                 if (PlayerActivity.restoreControllerTimeout) {
                     restoreControllerTimeout = false;
@@ -1388,7 +1451,11 @@ public class PlayerActivity extends Activity {
                 MediaItem.SubtitleConfiguration subtitle = SubtitleUtils.buildSubtitle(this, mPrefs.subtitleUri, null, true);
                 mediaItemBuilder.setSubtitleConfigurations(Collections.singletonList(subtitle));
             }
-            player.setMediaItem(mediaItemBuilder.build(), mPrefs.getPosition());
+            resumePosition = mPrefs.getPosition();
+            resumePromptPending = resumePosition > 3000 && !apiAccess && !apiAccessPartial;
+            bookmarks = mPrefs.getBookmarks();
+            updateBookmarkMarkers();
+            player.setMediaItem(mediaItemBuilder.build(), resumePosition);
 
             try {
                 if (loudnessEnhancer != null) {
@@ -1459,7 +1526,11 @@ public class PlayerActivity extends Activity {
             if (haveMedia) {
                 // Prevent overwriting temporarily inaccessible media position
                 if (player.isCurrentMediaItemSeekable()) {
-                    mPrefs.updatePosition(player.getCurrentPosition());
+                    long pos = player.getCurrentPosition();
+                    long dur = player.getDuration();
+                    if (playbackFinished || (dur != C.TIME_UNSET && pos + 4000 >= dur))
+                        pos = 0;
+                    mPrefs.updatePosition(pos);
                 }
                 mPrefs.updateMeta(getSelectedTrack(C.TRACK_TYPE_AUDIO),
                         getSelectedTrack(C.TRACK_TYPE_TEXT),
@@ -1631,6 +1702,17 @@ public class PlayerActivity extends Activity {
                         }
                         switched = Utils.switchFrameRate(PlayerActivity.this, mPrefs.mediaUri, play);
                     }
+                    if (resumePromptPending) {
+                        resumePromptPending = false;
+                        if (duration != C.TIME_UNSET && resumePosition + 4000 >= duration) {
+                            // Tinha acabado: volta do inicio sem mostrar nada
+                            player.seekTo(0);
+                            mPrefs.updatePosition(0);
+                            play = true;
+                        } else {
+                            showResumePrompt();
+                        }
+                    }
                     if (!switched) {
                         if (displayManager != null) {
                             displayManager.unregisterDisplayListener(displayListener);
@@ -1653,6 +1735,7 @@ public class PlayerActivity extends Activity {
                 }
             } else if (state == Player.STATE_ENDED) {
                 playbackFinished = true;
+                mPrefs.updatePosition(0);
                 if (apiAccess) {
                     finish();
                 }
@@ -2390,6 +2473,79 @@ public class PlayerActivity extends Activity {
         } else {
             buttonAspectRatio.setImageResource(R.drawable.ic_aspect_ratio_24dp);
         }
+    }
+
+    private void updateBookmarkMarkers() {
+        if (timeBar == null)
+            return;
+        long[] times = new long[bookmarks.size()];
+        boolean[] played = new boolean[bookmarks.size()];
+        for (int i = 0; i < bookmarks.size(); i++)
+            times[i] = bookmarks.get(i);
+        timeBar.setAdGroupTimesMs(times, played);
+    }
+
+    private void addBookmark() {
+        if (player == null)
+            return;
+        bookmarks = mPrefs.addBookmark(player.getCurrentPosition());
+        updateBookmarkMarkers();
+        Utils.showText(playerView, getString(R.string.bookmark_added));
+        resetHideCallbacks();
+    }
+
+    private void goToBookmark(boolean next) {
+        if (player == null)
+            return;
+        if (bookmarks.isEmpty()) {
+            Utils.showText(playerView, getString(R.string.bookmark_none));
+            resetHideCallbacks();
+            return;
+        }
+        long pos = player.getCurrentPosition();
+        Long target = null;
+        if (next) {
+            for (long mark : bookmarks) {
+                if (mark > pos + 500) {
+                    target = mark;
+                    break;
+                }
+            }
+            if (target == null)
+                target = bookmarks.get(0);
+        } else {
+            for (int i = bookmarks.size() - 1; i >= 0; i--) {
+                if (bookmarks.get(i) < pos - 500) {
+                    target = bookmarks.get(i);
+                    break;
+                }
+            }
+            if (target == null)
+                target = bookmarks.get(bookmarks.size() - 1);
+        }
+        player.seekTo(target);
+        Utils.showText(playerView, Utils.formatMilis(target));
+        resetHideCallbacks();
+    }
+
+    private void showResumePrompt() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.resume_title)
+                .setMessage(Utils.formatMilis(resumePosition))
+                .setPositiveButton(R.string.resume_continue, (dialog, which) -> {
+                    if (player != null) {
+                        player.play();
+                        playerView.hideController();
+                    }
+                })
+                .setNegativeButton(R.string.resume_restart, (dialog, which) -> {
+                    if (player != null) {
+                        player.seekTo(0);
+                        player.play();
+                        playerView.hideController();
+                    }
+                })
+                .show();
     }
 
     private void updateButtonRotation() {

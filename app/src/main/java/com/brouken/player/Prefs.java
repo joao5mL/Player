@@ -15,6 +15,9 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 class Prefs {
     // Previously used
@@ -265,6 +268,49 @@ class Prefs {
         }
 
         return 0L;
+    }
+
+    private String bookmarksKey() {
+        return "bookmarks_" + android.util.Base64.encodeToString(
+                mediaUri.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP);
+    }
+
+    public List<Long> getBookmarks() {
+        List<Long> result = new ArrayList<>();
+        if (mediaUri == null)
+            return result;
+        String saved = mSharedPreferences.getString(bookmarksKey(), "");
+        if (saved != null && !saved.isEmpty()) {
+            for (String part : saved.split(",")) {
+                try {
+                    result.add(Long.parseLong(part));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        Collections.sort(result);
+        return result;
+    }
+
+    public List<Long> addBookmark(final long position) {
+        List<Long> bookmarks = getBookmarks();
+        if (mediaUri == null)
+            return bookmarks;
+        for (long existing : bookmarks) {
+            if (Math.abs(existing - position) < 1000)
+                return bookmarks;
+        }
+        bookmarks.add(position);
+        Collections.sort(bookmarks);
+        StringBuilder sb = new StringBuilder();
+        for (long bookmark : bookmarks) {
+            if (sb.length() > 0)
+                sb.append(',');
+            sb.append(bookmark);
+        }
+        mSharedPreferences.edit().putString(bookmarksKey(), sb.toString()).apply();
+        return bookmarks;
     }
 
     public void updateOrientation() {

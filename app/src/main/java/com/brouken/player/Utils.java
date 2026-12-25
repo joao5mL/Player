@@ -333,11 +333,26 @@ class Utils {
 
     @SuppressLint("SourceLockedOrientationActivity")
     public static void setOrientation(Activity activity, Orientation orientation) {
-        // Sem sensor/auto-rotate: vertical por padrao, horizontal so pelo botao de girar.
+        // SYSTEM = horizontal manual, VIDEO = vertical manual,
+        // UNSPECIFIED = segue o girar automatico do celular:
+        // ligado aceita virar de lado, desligado fica na vertical.
         if (orientation == Orientation.SYSTEM) {
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else if (orientation == Orientation.VIDEO) {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } else if (isAutoRotateOn(activity)) {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         } else {
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
+    }
+
+    public static boolean isAutoRotateOn(Activity activity) {
+        try {
+            return android.provider.Settings.System.getInt(activity.getContentResolver(),
+                    android.provider.Settings.System.ACCELEROMETER_ROTATION) == 1;
+        } catch (Exception e) {
+            return false;
         }
     }
 

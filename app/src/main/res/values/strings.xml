@@ -56,4 +56,12 @@
     <string name="pref_subtitle_style_bold">Bold style</string>
     <string name="pref_subtitle_style_bold_on">Use bold typeface as regular</string>
     <string name="pref_subtitle_style_bold_off">Use default regular typeface</string>
+    <string name="resume_title">Continue where you left off?</string>
+    <string name="resume_continue">Continue where I left off</string>
+    <string name="resume_restart">Start from the beginning</string>
+    <string name="button_bookmark">Bookmark this point</string>
+    <string name="button_mark_next">Next bookmark</string>
+    <string name="button_mark_prev">Previous bookmark</string>
+    <string name="bookmark_added">Bookmarked</string>
+    <string name="bookmark_none">No bookmarks yet</string>
 </resources>
