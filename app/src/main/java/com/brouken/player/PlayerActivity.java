@@ -428,6 +428,10 @@ public class PlayerActivity extends Activity {
             if (playerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
                 playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
                 Utils.showText(playerView, getString(R.string.video_resize_crop));
+            } else if (playerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+                // Esticada: preenche a tela toda ignorando a proporcao do video.
+                playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+                Utils.showText(playerView, getString(R.string.video_resize_stretch));
             } else {
                 // Default mode
                 playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
@@ -1574,23 +1578,13 @@ public class PlayerActivity extends Activity {
                 if (videoLoading) {
                     videoLoading = false;
 
-                    if (mPrefs.orientation == Utils.Orientation.UNSPECIFIED) {
-                        mPrefs.orientation = Utils.getNextOrientation(mPrefs.orientation);
-                        Utils.setOrientation(PlayerActivity.this, mPrefs.orientation);
-                    }
+                    // Nada de girar sozinho pelo formato do video: fica como esta
+                    // (vertical por padrao) ate ele tocar no botao de girar.
+                    Utils.setOrientation(PlayerActivity.this, mPrefs.orientation);
+                    updateButtonRotation();
 
                     final Format format = player.getVideoFormat();
-
                     if (format != null) {
-                        if (!isTvBox && mPrefs.orientation == Utils.Orientation.VIDEO) {
-                            if (Utils.isPortrait(format)) {
-                                PlayerActivity.this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-                            } else {
-                                PlayerActivity.this.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                            }
-                            updateButtonRotation();
-                        }
-
                         updateSubtitleViewMargin(format);
                     }
 
@@ -2391,6 +2385,8 @@ public class PlayerActivity extends Activity {
     private void updatebuttonAspectRatioIcon() {
         if (playerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
             buttonAspectRatio.setImageResource(R.drawable.ic_fit_screen_24dp);
+        } else if (playerView.getResizeMode() == AspectRatioFrameLayout.RESIZE_MODE_FILL) {
+            buttonAspectRatio.setImageResource(R.drawable.ic_stretch_24dp);
         } else {
             buttonAspectRatio.setImageResource(R.drawable.ic_aspect_ratio_24dp);
         }

@@ -333,36 +333,16 @@ class Utils {
 
     @SuppressLint("SourceLockedOrientationActivity")
     public static void setOrientation(Activity activity, Orientation orientation) {
-        switch (orientation) {
-            case VIDEO:
-                if (PlayerActivity.player != null) {
-                    final Format format = PlayerActivity.player.getVideoFormat();
-                    if (format != null && isPortrait(format))
-                        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-                    else
-                        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                } else {
-                    activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                }
-
-                break;
-            case SYSTEM:
-                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-                break;
-            /*case SENSOR:
-                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
-                break;*/
+        // Sem sensor/auto-rotate: vertical por padrao, horizontal so pelo botao de girar.
+        if (orientation == Orientation.SYSTEM) {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
     }
 
     public static Orientation getNextOrientation(Orientation orientation) {
-        switch (orientation) {
-            case VIDEO:
-                return Orientation.SYSTEM;
-            case SYSTEM:
-            default:
-                return Orientation.VIDEO;
-        }
+        return orientation == Orientation.SYSTEM ? Orientation.VIDEO : Orientation.SYSTEM;
     }
 
     public static boolean isRotated(final Format format) {
