@@ -354,8 +354,6 @@ public class PlayerActivity extends Activity {
         playerView.setShowPreviousButton(false);
         playerView.setShowFastForwardButton(true);
         playerView.setShowRewindButton(true);
-        playerView.setFastForwardIncrementMs(10000);
-        playerView.setRewindIncrementMs(10000);
 
         playerView.setRepeatToggleModes(Player.REPEAT_MODE_ONE);
 
@@ -1388,6 +1386,8 @@ public class PlayerActivity extends Activity {
                 .setExtensionRendererMode(mPrefs.decoderPriority);
 
         ExoPlayer.Builder playerBuilder = new ExoPlayer.Builder(this, renderersFactory)
+                .setSeekBackIncrementMs(10000)
+                .setSeekForwardIncrementMs(10000)
                 .setTrackSelector(trackSelector)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(this, extractorsFactory));
 
