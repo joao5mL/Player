@@ -186,8 +186,6 @@ public class PlayerActivity extends Activity {
         }
     };
     private java.util.List<Long> bookmarks = new ArrayList<>();
-    private boolean resumePromptPending;
-    private long resumePosition;
 
     private boolean restoreOrientationLock;
     private boolean restorePlayState;
@@ -1485,12 +1483,12 @@ public class PlayerActivity extends Activity {
                 MediaItem.SubtitleConfiguration subtitle = SubtitleUtils.buildSubtitle(this, mPrefs.subtitleUri, null, true);
                 mediaItemBuilder.setSubtitleConfigurations(Collections.singletonList(subtitle));
             }
-            resumePosition = mPrefs.getPosition();
-            resumePromptPending = resumePosition > 3000 && !apiAccess && !apiAccessPartial;
             bookmarks = mPrefs.getBookmarks();
             updateBookmarkMarkers();
             updateBookmarkButtonState();
-            player.setMediaItem(mediaItemBuilder.build(), resumePosition);
+            // Sempre do inicio (posicao so se outro app mandar pela API)
+            player.setMediaItem(mediaItemBuilder.build(),
+                    (apiAccess || apiAccessPartial) ? mPrefs.getPosition() : 0L);
 
             try {
                 if (loudnessEnhancer != null) {
@@ -1507,9 +1505,7 @@ public class PlayerActivity extends Activity {
 
             updateLoading(true);
 
-            if (mPrefs.getPosition() == 0L || apiAccess || apiAccessPartial) {
-                play = true;
-            }
+            play = true;
 
             if (apiTitle != null) {
                 titleView.setText(apiTitle);
@@ -1736,20 +1732,6 @@ public class PlayerActivity extends Activity {
                             displayManager.registerDisplayListener(displayListener, null);
                         }
                         switched = Utils.switchFrameRate(PlayerActivity.this, mPrefs.mediaUri, play);
-                    }
-                    if (resumePromptPending) {
-                        resumePromptPending = false;
-                        if (duration != C.TIME_UNSET && resumePosition + 4000 >= duration) {
-                            // Tinha acabado: volta do inicio sem mostrar nada
-                            player.seekTo(0);
-                            mPrefs.updatePosition(0);
-                            play = true;
-                        } else {
-                            // Pausado atras do aviso: so toca depois da escolha
-                            play = false;
-                            player.pause();
-                            showResumePrompt();
-                        }
                     }
                     if (!switched) {
                         if (displayManager != null) {
@@ -2595,29 +2577,6 @@ public class PlayerActivity extends Activity {
         bookmarkHandler.postDelayed(this::updateBookmarkButtonState, 350);
         Utils.showText(playerView, Utils.formatMilis(target));
         resetHideCallbacks();
-    }
-
-    private void showResumePrompt() {
-        if (player != null)
-            player.pause();
-        new AlertDialog.Builder(this)
-                .setCancelable(false)
-                .setTitle(R.string.resume_title)
-                .setMessage(Utils.formatMilis(resumePosition))
-                .setPositiveButton(R.string.resume_continue, (dialog, which) -> {
-                    if (player != null) {
-                        player.play();
-                        playerView.hideController();
-                    }
-                })
-                .setNegativeButton(R.string.resume_restart, (dialog, which) -> {
-                    if (player != null) {
-                        player.seekTo(0);
-                        player.play();
-                        playerView.hideController();
-                    }
-                })
-                .show();
     }
 
     private void updateButtonRotation() {
