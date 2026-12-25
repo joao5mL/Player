@@ -359,6 +359,9 @@ public class PlayerActivity extends Activity {
 
         playerView.setControllerHideOnTouch(false);
         playerView.setControllerAutoShow(true);
+        // Sem animacao de esconder do Media3: a barra inferior desliza pra baixo
+        // antes de sumir. Desligada, os controles somem de uma vez, no lugar.
+        playerView.setControllerAnimationEnabled(false);
 
         ((DoubleTapPlayerView)playerView).setDoubleTapEnabled(false);
 
@@ -787,17 +790,25 @@ public class PlayerActivity extends Activity {
             public void onVisibilityChanged(int visibility) {
                 controllerVisible = visibility == View.VISIBLE;
                 controllerVisibleFully = playerView.isControllerFullyVisible();
+                if (visibility == View.VISIBLE) {
+                    // O gesto de buscar desloca a barra pra baixo (showProgressOnly);
+                    // sem a animacao do Media3, zera aqui pra ela nao ficar torta.
+                    View progress = playerView.findViewById(R.id.exo_progress);
+                    if (progress != null) progress.setTranslationY(0f);
+                    View bottomBar = playerView.findViewById(R.id.exo_bottom_bar);
+                    if (bottomBar != null) bottomBar.setTranslationY(0f);
+                }
                 if (markBar != null) {
                     markBar.animate().cancel();
                     if (visibility == View.VISIBLE) {
+                        markBar.setAlpha(1f);
                         markBar.setVisibility(View.VISIBLE);
-                        markBar.animate().alpha(1f).setDuration(200).start();
                         bookmarkHandler.removeCallbacks(bookmarkStateUpdater);
                         bookmarkHandler.post(bookmarkStateUpdater);
                     } else {
                         bookmarkHandler.removeCallbacks(bookmarkStateUpdater);
-                        markBar.animate().alpha(0f).setDuration(200)
-                                .withEndAction(() -> markBar.setVisibility(View.GONE)).start();
+                        markBar.setVisibility(View.GONE);
+                        markBar.setAlpha(0f);
                     }
                 }
 
