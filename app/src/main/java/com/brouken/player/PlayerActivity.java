@@ -2531,29 +2531,29 @@ public class PlayerActivity extends Activity {
         switch (qualityPreset()) {
             case 1: // HD Nitido: contraste e cor um pouco mais firmes
                 effects.add(new Contrast(0.18f));
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(12f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(12f).build());
                 break;
             case 2: // Cores Vivas
                 effects.add(new Contrast(0.10f));
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(38f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(38f).build());
                 break;
             case 3: // Cinema
                 effects.add(new Brightness(-0.03f));
                 effects.add(new Contrast(0.22f));
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(-12f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(-12f).build());
                 break;
             case 4: // Suave
                 effects.add(new Brightness(0.04f));
                 effects.add(new Contrast(-0.12f));
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(-16f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(-16f).build());
                 break;
             case 5: // Noturno: clareia cena escura
                 effects.add(new Brightness(0.13f));
                 effects.add(new Contrast(0.05f));
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(6f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(6f).build());
                 break;
             case 6: // Preto e Branco
-                effects.add(new HslAdjustment.Builder().setSaturationAdjustment(-100f).build());
+                effects.add(new HslAdjustment.Builder().adjustSaturation(-100f).build());
                 effects.add(new Contrast(0.12f));
                 break;
             default: // Original, sem efeito
