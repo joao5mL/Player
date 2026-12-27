@@ -72,6 +72,10 @@ import androidx.core.content.ContextCompat;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.Effect;
+import androidx.media3.effect.Brightness;
+import androidx.media3.effect.Contrast;
+import androidx.media3.effect.HslAdjustment;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
@@ -178,6 +182,11 @@ public class PlayerActivity extends Activity {
     private CustomDefaultTimeBar timeBar;
     private LinearLayout markBar;
     private ImageButton buttonBookmark;
+    private ImageButton buttonQuality;
+    private int qualityPreset = -1;
+    private static final String[] QUALITY_NAMES = {
+            "Original", "HD Nítido", "Cores Vivas", "Cinema", "Suave", "Noturno", "Preto e Branco"
+    };
     private final android.os.Handler bookmarkHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable bookmarkStateUpdater = new Runnable() {
         @Override public void run() {
@@ -461,6 +470,11 @@ public class PlayerActivity extends Activity {
                 return true;
             });
         }
+        buttonQuality = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
+        buttonQuality.setImageResource(R.drawable.ic_quality_24dp);
+        buttonQuality.setContentDescription("Qualidade");
+        buttonQuality.setOnClickListener(view -> showQualityMenu());
+
         buttonRotation = new ImageButton(this, null, 0, R.style.ExoStyledControls_Button_Bottom);
         buttonRotation.setContentDescription(getString(R.string.button_rotate));
         updateButtonRotation();
@@ -754,6 +768,7 @@ public class PlayerActivity extends Activity {
         controls.addView(buttonOpen);
         controls.addView(exoSubtitle);
         controls.addView(buttonAspectRatio);
+        controls.addView(buttonQuality);
         if (Utils.isPiPSupported(this) && buttonPiP != null) {
             controls.addView(buttonPiP);
         }
@@ -1414,6 +1429,7 @@ public class PlayerActivity extends Activity {
         }
 
         player = playerBuilder.build();
+        applyQualityPreset();
 
         AudioAttributes audioAttributes = new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -2483,6 +2499,70 @@ public class PlayerActivity extends Activity {
             playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         }
         updatebuttonAspectRatioIcon();
+    }
+
+    private int qualityPreset() {
+        if (qualityPreset < 0) {
+            qualityPreset = getSharedPreferences("player", MODE_PRIVATE)
+                    .getInt("quality_preset", 0);
+            if (qualityPreset < 0 || qualityPreset >= QUALITY_NAMES.length) qualityPreset = 0;
+        }
+        return qualityPreset;
+    }
+
+    private void showQualityMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("Qualidade")
+                .setSingleChoiceItems(QUALITY_NAMES, qualityPreset(), (dialog, which) -> {
+                    qualityPreset = which;
+                    getSharedPreferences("player", MODE_PRIVATE).edit()
+                            .putInt("quality_preset", which).apply();
+                    applyQualityPreset();
+                    Utils.showText(playerView, QUALITY_NAMES[which]);
+                    dialog.dismiss();
+                    resetHideCallbacks();
+                })
+                .show();
+    }
+
+    private void applyQualityPreset() {
+        if (player == null) return;
+        List<Effect> effects = new ArrayList<>();
+        switch (qualityPreset()) {
+            case 1: // HD Nitido: contraste e cor um pouco mais firmes
+                effects.add(new Contrast(0.18f));
+                effects.add(new HslAdjustment.Builder().setSaturation(12f).build());
+                break;
+            case 2: // Cores Vivas
+                effects.add(new Contrast(0.10f));
+                effects.add(new HslAdjustment.Builder().setSaturation(38f).build());
+                break;
+            case 3: // Cinema
+                effects.add(new Brightness(-0.03f));
+                effects.add(new Contrast(0.22f));
+                effects.add(new HslAdjustment.Builder().setSaturation(-12f).build());
+                break;
+            case 4: // Suave
+                effects.add(new Brightness(0.04f));
+                effects.add(new Contrast(-0.12f));
+                effects.add(new HslAdjustment.Builder().setSaturation(-16f).build());
+                break;
+            case 5: // Noturno: clareia cena escura
+                effects.add(new Brightness(0.13f));
+                effects.add(new Contrast(0.05f));
+                effects.add(new HslAdjustment.Builder().setSaturation(6f).build());
+                break;
+            case 6: // Preto e Branco
+                effects.add(new HslAdjustment.Builder().setSaturation(-100f).build());
+                effects.add(new Contrast(0.12f));
+                break;
+            default: // Original, sem efeito
+                break;
+        }
+        try {
+            player.setVideoEffects(effects);
+        } catch (Exception ignored) {
+        }
     }
 
     private void updatebuttonAspectRatioIcon() {

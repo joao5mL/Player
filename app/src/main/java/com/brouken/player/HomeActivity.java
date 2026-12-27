@@ -76,6 +76,8 @@ public class HomeActivity extends Activity {
     private final List<VideoItem> shown = new ArrayList<>();
     private final Map<Long, Bitmap> thumbCache = new HashMap<>();
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final ExecutorService loadExecutor = Executors.newSingleThreadExecutor();
+    private boolean loading;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private Tab tab = Tab.TUDO;
@@ -142,7 +144,7 @@ public class HomeActivity extends Activity {
         loadAll();
     }
 
-    @Override protected void onDestroy() { executor.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { executor.shutdownNow(); loadExecutor.shutdownNow(); super.onDestroy(); }
 
     private String neededPermission() {
         return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_VIDEO
@@ -493,11 +495,52 @@ public class HomeActivity extends Activity {
         }).show();
     }
 
+    // Cache dos selecionados (nome/tamanho/duracao) salvo no aparelho:
+    // ao abrir, os videos aparecem na hora, sem ler arquivo por arquivo.
+    private org.json.JSONObject selectedMetaCache() {
+        String json = getSharedPreferences("home", MODE_PRIVATE)
+                .getString("selected_meta", null);
+        if (json == null) return new org.json.JSONObject();
+        try { return new org.json.JSONObject(json); }
+        catch (Exception e) { return new org.json.JSONObject(); }
+    }
+
+    private VideoItem itemFromMeta(Uri uri, org.json.JSONObject meta) {
+        VideoItem item = new VideoItem();
+        item.id = uri.hashCode();
+        item.uri = uri;
+        item.name = meta.optString("n", "Vídeo");
+        item.bucket = "Selecionados";
+        item.sizeBytes = meta.optLong("s", 0);
+        item.durationMs = meta.optLong("d", 0);
+        item.dateAdded = meta.optLong("t", System.currentTimeMillis() / 1000);
+        return item;
+    }
+
+    private List<VideoItem> cachedSelectedItems() {
+        org.json.JSONObject cache = selectedMetaCache();
+        List<VideoItem> result = new ArrayList<>();
+        for (String u : savedSelectedUris()) {
+            org.json.JSONObject meta = cache.optJSONObject(u);
+            if (meta != null) result.add(itemFromMeta(Uri.parse(u), meta));
+        }
+        return result;
+    }
+
     private List<VideoItem> selectedItems() {
-            List<Uri> uris = new ArrayList<>();
-            for (String u : savedSelectedUris()) uris.add(Uri.parse(u));
+            org.json.JSONObject cache = selectedMetaCache();
+            org.json.JSONObject newCache = new org.json.JSONObject();
+            boolean cacheChanged = false;
             List<VideoItem> result = new ArrayList<>();
-            for (Uri uri : uris) {
+            for (String u : savedSelectedUris()) {
+                Uri uri = Uri.parse(u);
+                org.json.JSONObject meta = cache.optJSONObject(u);
+                if (meta != null && meta.has("n")) {
+                    // Ja conhecido: usa o cache, sem abrir o arquivo de novo.
+                    try { newCache.put(u, meta); } catch (Exception ignored) {}
+                    result.add(itemFromMeta(uri, meta));
+                    continue;
+                }
                 try {
                     getContentResolver().takePersistableUriPermission(uri,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -524,25 +567,54 @@ public class HomeActivity extends Activity {
                     if (d != null) item.durationMs = Long.parseLong(d);
                     r.release();
                 } catch (Exception ignored) {}
+                try {
+                    org.json.JSONObject m = new org.json.JSONObject();
+                    m.put("n", item.name); m.put("s", item.sizeBytes);
+                    m.put("d", item.durationMs); m.put("t", item.dateAdded);
+                    newCache.put(u, m);
+                    cacheChanged = true;
+                } catch (Exception ignored) {}
                 result.add(item);
+            }
+            if (cacheChanged || newCache.length() != cache.length()) {
+                getSharedPreferences("home", MODE_PRIVATE).edit()
+                        .putString("selected_meta", newCache.toString()).apply();
             }
             return result;
     }
 
     private void loadAll() {
-        executor.execute(() -> {
-            List<VideoItem> result = selectedItems();
-            if (hasPermission()) {
-                for (VideoItem item : queryVideos()) {
-                    boolean duplicate = false;
-                    for (VideoItem kept : result) {
-                        if (kept.name.equals(item.name) && kept.sizeBytes == item.sizeBytes
-                                && item.sizeBytes > 0) { duplicate = true; break; }
-                    }
-                    if (!duplicate) result.add(item);
+        // Mostra os selecionados guardados na hora, sem esperar leitura nenhuma.
+        boolean hadItems = !all.isEmpty();
+        if (!hadItems) {
+            List<VideoItem> cached = cachedSelectedItems();
+            if (!cached.isEmpty()) { all.addAll(cached); applyFilter(); }
+        }
+        synchronized (this) {
+            if (loading) return; // onCreate + onResume nao carregam duas vezes
+            loading = true;
+        }
+        loadExecutor.execute(() -> {
+            try {
+                List<VideoItem> result = selectedItems();
+                if (!hadItems && !result.isEmpty()) {
+                    List<VideoItem> selectedCopy = new ArrayList<>(result);
+                    mainHandler.post(() -> { all.clear(); all.addAll(selectedCopy); applyFilter(); });
                 }
+                if (hasPermission()) {
+                    for (VideoItem item : queryVideos()) {
+                        boolean duplicate = false;
+                        for (VideoItem kept : result) {
+                            if (kept.name.equals(item.name) && kept.sizeBytes == item.sizeBytes
+                                    && item.sizeBytes > 0) { duplicate = true; break; }
+                        }
+                        if (!duplicate) result.add(item);
+                    }
+                }
+                mainHandler.post(() -> { all.clear(); all.addAll(result); applyFilter(); });
+            } finally {
+                synchronized (HomeActivity.this) { loading = false; }
             }
-            mainHandler.post(() -> { all.clear(); all.addAll(result); applyFilter(); });
         });
     }
 
